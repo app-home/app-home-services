@@ -11,6 +11,8 @@
 
     Prerequisites:
       - Podman 5+ (install from https://podman.io/docs/installation)
+      - Python with podman-compose: python -m pip install podman-compose
+        (not needed with -UnitOnly)
       - curl.exe (built into Windows 10/11)
       - Rust toolchain (nightly, same edition as the project)
 
@@ -27,6 +29,7 @@
         validate_default_user_password: 12+ chars, 3+ of
         lower/upper/digit/symbol, not a known-weak password -- see #82)
       CORS_ALLOWED_ORIGINS  = http://localhost:8080
+      ENABLE_SWAGGER = true (the openapi_spec_served tests fetch the spec)
       RUST_LOG       = info
 
     Internal flow:
@@ -96,6 +99,16 @@ if (-not (Get-Command podman -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+# Checked before anything starts. Looking the module up, instead of running it,
+# keeps stderr quiet when it is missing.
+if (-not $UnitOnly) {
+    python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('podman_compose') is None)"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "podman-compose is not available to 'python'. Install it with: python -m pip install podman-compose"
+        exit 1
+    }
+}
+
 function Invoke-Compose {
     python -m podman_compose -f $ComposeFile @args
 }
@@ -122,7 +135,8 @@ function Wait-ContainerHealthy {
             continue
         }
         $status = podman ps --filter "name=$name" --format "{{.Status}}" 2>$null
-        if ($status -match "healthy") {
+        # Match the parentheses: a bare "healthy" also matches "unhealthy".
+        if ($status -match "\(healthy\)") {
             Write-Host "  $name is healthy." -ForegroundColor Green
             return
         }
@@ -202,6 +216,8 @@ try {
     # --- Start dependencies ---
     Write-Host "Starting PostgreSQL + Redis..." -ForegroundColor Cyan
     Invoke-Compose up --detach postgres redis
+    # $ErrorActionPreference does not stop on a failing native command.
+    if ($LASTEXITCODE -ne 0) { throw "podman-compose up failed (exit code: $LASTEXITCODE)" }
 
     Write-Host "Waiting for services to be healthy..." -ForegroundColor Cyan
     Wait-ContainerHealthy -Service postgres
@@ -216,6 +232,8 @@ try {
     $env:DEFAULT_USER_PASSWORD = "Test-Password-9!"
     $env:CORS_ALLOWED_ORIGINS = "http://localhost:8080"
     $env:RUST_LOG = "info"
+    # The docs routes are off by default (#86); openapi_spec_served needs them.
+    $env:ENABLE_SWAGGER = "true"
 
     # --- Run unit tests first (fast, no server needed) ---
     if (-not $IntegrationOnly) {
