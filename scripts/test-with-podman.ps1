@@ -264,5 +264,7 @@ catch {
     exit 1
 }
 finally {
-    Invoke-TearDown
+    # This also runs on `exit`. -UnitOnly starts nothing, so it must not bring
+    # containers down.
+    if (-not $UnitOnly) { Invoke-TearDown }
 }
