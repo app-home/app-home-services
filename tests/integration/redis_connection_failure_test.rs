@@ -11,7 +11,7 @@
 //   without sudo, matching the existing run-postgres-dev.ps1-style local setup.
 //
 // This test is fully self-contained: it starts its own disposable Redis container on
-// an OS-assigned free port (so it never collides with a dev/test Redis you might
+// a host port Podman assigns (so it never collides with a dev/test Redis you might
 // already have running -- e.g. scripts/test-with-podman.ps1's compose setup binds
 // port 16379, which is why this test does NOT hardcode that port), connects to it,
 // and then either kills it (connection-error path) or pauses it (REDIS_TIMEOUT path)
@@ -19,30 +19,22 @@
 // (via RedisTestContainer's Drop impl, which runs even if an assertion panics, since
 // panics unwind by default).
 
-use std::net::TcpListener;
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use app_home_services::infrastructure::rate_limiter::redis::RedisRateLimiter;
 use app_home_services::shared::ports::RateLimiter;
 
-/// Asks the OS for a free TCP port by binding to port 0 and reading back what it
-/// assigned, then immediately releasing it. There's an inherent small race between
-/// releasing the port here and `podman run` binding it moments later, but this is
-/// the standard lightweight way to avoid hardcoding a port that might already be in
-/// use by something else on the machine (as `16379` was, colliding with
-/// scripts/test-with-podman.ps1's own Redis container).
-fn find_free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("failed to bind to an ephemeral port to find a free one")
-        .local_addr()
-        .expect("failed to read the bound ephemeral port")
-        .port()
-}
+/// Container names must be unique per invocation: the tests in this file run in
+/// parallel in one process, so `std::process::id()` alone would collide, and each
+/// test's `podman rm -f` could remove another test's container.
+static NEXT_CONTAINER_ID: AtomicU32 = AtomicU32::new(0);
 
 /// Manages a disposable `redis:7-alpine` container for this test only, via `podman`.
-/// Names the container using this process's PID so two test runs never collide, and
-/// removes it (forcefully, in case it was already killed by the test) on drop.
+/// Names the container using this process's PID plus a counter so neither parallel
+/// tests nor two test runs collide, and removes it (forcefully, in case it was
+/// already killed by the test) on drop.
 struct RedisTestContainer {
     name: String,
     port: u16,
@@ -50,32 +42,18 @@ struct RedisTestContainer {
 
 impl RedisTestContainer {
     fn start() -> Self {
-        let name = format!("apphome-redis-flaky-test-{}", std::process::id());
-        let port = find_free_port();
-
-        // Best-effort cleanup of a leftover container from a previous crashed run
-        // with the same PID (unlikely, but cheap to guard against).
-        let _ = Command::new("podman").args(["rm", "-f", &name]).output();
-
-        let status = Command::new("podman")
-            .args([
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "-p",
-                &format!("{port}:6379"),
-                "docker.io/library/redis:7-alpine",
-            ])
-            .status()
-            .expect("failed to run `podman run` -- is podman installed and on PATH?");
-
-        assert!(
-            status.success(),
-            "`podman run` failed to start the test Redis container"
+        let name = format!(
+            "apphome-redis-flaky-test-{}-{}",
+            std::process::id(),
+            NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
         );
 
-        let container = Self { name, port };
+        crate::integration::run_redis_container(&name, &["docker.io/library/redis:7-alpine"]);
+
+        // Built before looking up the port, so Drop removes the container even if
+        // that lookup panics.
+        let mut container = Self { name, port: 0 };
+        container.port = crate::integration::published_redis_port(&container.name);
         container.wait_until_ready();
         container
     }

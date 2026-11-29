@@ -1,3 +1,4 @@
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -68,6 +69,64 @@ pub(crate) async fn test_pool() -> &'static PgPool {
             .expect("Failed to connect to database")
     })
     .await
+}
+
+/// How many times `run_redis_container` tries `podman run` before giving up.
+const PODMAN_RUN_ATTEMPTS: u32 = 5;
+
+/// Starts a detached, disposable Redis container called `name`, publishing its port
+/// 6379 on a host port Podman picks. `image_and_command` is the image, optionally
+/// followed by the command to run in it.
+///
+/// Retried because Podman picks the port before binding it, so containers started
+/// in parallel can still fail with "address already in use". Each attempt gets a
+/// new port.
+pub(crate) fn run_redis_container(name: &str, image_and_command: &[&str]) {
+    let remove = || {
+        let _ = Command::new("podman").args(["rm", "-f", name]).output();
+    };
+
+    for _ in 0..PODMAN_RUN_ATTEMPTS {
+        // Clears a leftover from a crashed run, or from the previous attempt: a
+        // failed `podman run` leaves the container behind in the "Created" state.
+        remove();
+
+        let status = Command::new("podman")
+            .args(["run", "-d", "--name", name, "-p", "6379"])
+            .args(image_and_command)
+            .status()
+            .expect("failed to run `podman run` -- is podman installed and on PATH?");
+
+        if status.success() {
+            return;
+        }
+    }
+
+    remove();
+    panic!("`podman run` failed to start the test Redis container {name}");
+}
+
+/// Returns the host port Podman assigned to a running container's Redis port.
+pub(crate) fn published_redis_port(container: &str) -> u16 {
+    let output = Command::new("podman")
+        .args(["port", container, "6379/tcp"])
+        .output()
+        .expect("failed to run `podman port`");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // One `<address>:<port>` line per binding; an aliased `docker` prints both an
+    // IPv4 and an IPv6 line, with the same port.
+    stdout
+        .lines()
+        .next()
+        .and_then(|line| line.trim().rsplit(':').next())
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "could not read the published Redis port of {container}: {stdout:?} {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
 }
 
 // CORS, `/metrics` reachability and security headers moved to
