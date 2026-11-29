@@ -16,14 +16,13 @@
 //   images without sudo.
 //
 // Fully self-contained: each test starts its own disposable `redis:7-alpine`
-// container on an OS-assigned free port and removes it via Drop.
+// container on a host port Podman assigns and removes it via Drop.
 //
 // The two durable-retry tests share the outbox table with the tests in
 // `access_token_revocation_outbox_test.rs` and `flush_pending` sweeps the whole
 // table, so they hold `crate::integration::outbox_table_guard()` (and clear the
 // table) to stay isolated even though the harness runs ignored tests in parallel.
 
-use std::net::TcpListener;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -35,21 +34,6 @@ use shared::ports::AccessTokenBlacklist;
 use uuid::Uuid;
 
 static NEXT_CONTAINER_ID: AtomicU32 = AtomicU32::new(0);
-
-fn find_free_port() -> u16 {
-    // Inherently racy: nothing stops another process (or another test in this
-    // same run -- `NEXT_CONTAINER_ID` only dedupes container *names*, not ports)
-    // from binding this exact port between us closing the listener and podman
-    // publishing it. Acceptable here because the window is very short and a
-    // collision fails fast and loud (`podman run` errors immediately on an
-    // already-bound host port) rather than silently misbehaving; a flaky
-    // failure here is rare enough in practice not to be worth a retry loop.
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("failed to bind to an ephemeral port to find a free one")
-        .local_addr()
-        .expect("failed to read the bound ephemeral port")
-        .port()
-}
 
 struct RedisTestContainer {
     name: String,
@@ -63,29 +47,13 @@ impl RedisTestContainer {
             std::process::id(),
             NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
         );
-        let port = find_free_port();
 
-        let _ = Command::new("podman").args(["rm", "-f", &name]).output();
+        crate::integration::run_redis_container(&name, &["docker.io/redis:7-alpine"]);
 
-        let status = Command::new("podman")
-            .args([
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "-p",
-                &format!("{port}:6379"),
-                "docker.io/redis:7-alpine",
-            ])
-            .status()
-            .expect("failed to run `podman run` -- is podman installed and on PATH?");
-
-        assert!(
-            status.success(),
-            "`podman run` failed to start the test Redis container"
-        );
-
-        let container = Self { name, port };
+        // Built before looking up the port, so Drop removes the container even if
+        // that lookup panics.
+        let mut container = Self { name, port: 0 };
+        container.port = crate::integration::published_redis_port(&container.name);
         container.wait_until_ready();
         container
     }

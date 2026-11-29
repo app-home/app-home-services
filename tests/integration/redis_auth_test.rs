@@ -10,8 +10,8 @@
 //   without sudo, matching the existing run-postgres-dev.ps1-style local setup.
 //
 // This test is fully self-contained: it starts its own disposable Redis container
-// (configured with `--requirepass`) on an OS-assigned free port, and removes it when
-// done via AuthedRedisTestContainer's Drop impl.
+// (configured with `--requirepass`) on a host port Podman assigns, and removes it
+// when done via AuthedRedisTestContainer's Drop impl.
 //
 // See docs/redis-security.md for why there's no equivalent TLS test in this file --
 // short version: this deployment doesn't terminate TLS at the `redis` crate today,
@@ -19,7 +19,6 @@
 // production, and would need a new Cargo feature + certificate setup to mean
 // anything. See that doc for the full reasoning and the trigger for revisiting it.
 
-use std::net::TcpListener;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -32,14 +31,6 @@ const TEST_PASSWORD: &str = "test-password-for-apphome-redis-auth-check";
 /// in parallel in one process, so `std::process::id()` alone would collide and make
 /// every `podman run` after the first fail with "name already in use".
 static NEXT_CONTAINER_ID: AtomicU32 = AtomicU32::new(0);
-
-fn find_free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("failed to bind to an ephemeral port to find a free one")
-        .local_addr()
-        .expect("failed to read the bound ephemeral port")
-        .port()
-}
 
 /// Manages a disposable, password-protected `redis:7-alpine` container for this test
 /// only, via `podman`. Names the container using this process's PID so two test runs
@@ -56,32 +47,21 @@ impl AuthedRedisTestContainer {
             std::process::id(),
             NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
         );
-        let port = find_free_port();
 
-        let _ = Command::new("podman").args(["rm", "-f", &name]).output();
-
-        let status = Command::new("podman")
-            .args([
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "-p",
-                &format!("{port}:6379"),
+        crate::integration::run_redis_container(
+            &name,
+            &[
                 "docker.io/redis:7-alpine",
                 "redis-server",
                 "--requirepass",
                 TEST_PASSWORD,
-            ])
-            .status()
-            .expect("failed to run `podman run` -- is podman installed and on PATH?");
-
-        assert!(
-            status.success(),
-            "`podman run` failed to start the password-protected test Redis container"
+            ],
         );
 
-        let container = Self { name, port };
+        // Built before looking up the port, so Drop removes the container even if
+        // that lookup panics.
+        let mut container = Self { name, port: 0 };
+        container.port = crate::integration::published_redis_port(&container.name);
         container.wait_until_ready();
         container
     }
