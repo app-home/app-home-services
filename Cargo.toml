@@ -35,14 +35,14 @@ reqwest = { version = "0.13", features = ["json"] }
 thiserror = "2"
 dotenvy = "0.15"
 chrono = { version = "0.4", features = ["serde"] }
-jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
 async-trait = "0.1"
 tower-http = { version = "0.7", features = ["cors", "set-header"] }
 redis = { version = "1", features = ["tokio-comp", "connection-manager"] }
 metrics = "0.24"
 metrics-exporter-prometheus = "0.18"
-utoipa = { version = "5.5", features = ["uuid", "preserve_path_order"] }
-utoipa-swagger-ui = { version = "9", features = ["axum"] }
+utoipa = { version = "6.0", features = ["uuid", "preserve_path_order"] }
+utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
 
 [dev-dependencies]
 tokio-test = "0.4"

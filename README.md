@@ -336,6 +336,12 @@ A helper script at `scripts/test-with-podman.ps1` automates the full test setup:
 `compose.yaml` is only the PostgreSQL + Redis test fixture used by this script; the
 test runner itself runs on the host (see #131).
 
+It needs Podman, plus Python with `podman-compose` (not needed with `-UnitOnly`):
+
+```powershell
+python -m pip install podman-compose
+```
+
 Run it from the project root:
 
 ```powershell
