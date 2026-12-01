@@ -102,7 +102,8 @@ fn router(options: RouterOptions) -> Router {
             auth_settings.refresh_token_expiry_days,
             &auth_settings.jwt_issuer,
             &auth_settings.jwt_audience,
-        ),
+        )
+        .unwrap(),
         rate_limiter,
         refresh_rate_limiter,
         event_bus,
@@ -117,11 +118,14 @@ fn router(options: RouterOptions) -> Router {
     let access_token_blacklist: Arc<dyn AccessTokenBlacklist> =
         Arc::new(MemoryAccessTokenBlacklist::new());
 
-    let verification = Arc::new(JwtVerification::new(
-        &auth_settings.jwt_secret,
-        auth_settings.jwt_issuer.clone(),
-        auth_settings.jwt_audience.clone(),
-    ));
+    let verification = Arc::new(
+        JwtVerification::new(
+            &auth_settings.jwt_secret,
+            auth_settings.jwt_issuer.clone(),
+            auth_settings.jwt_audience.clone(),
+        )
+        .unwrap(),
+    );
 
     // `build_recorder`, not `install_recorder`: installing would register a
     // process-wide recorder, which can only happen once per test binary and

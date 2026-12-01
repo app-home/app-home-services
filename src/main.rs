@@ -134,13 +134,19 @@ async fn main() {
         }
     });
     let auth_provider = GoogleAuthProvider::new(auth_settings.google_client_id.clone());
-    let jwt_service = JwtServiceImpl::new(
+    let jwt_service = match JwtServiceImpl::new(
         &auth_settings.jwt_secret,
         auth_settings.access_token_expiry_minutes,
         auth_settings.refresh_token_expiry_days,
         &auth_settings.jwt_issuer,
         &auth_settings.jwt_audience,
-    );
+    ) {
+        Ok(service) => service,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to set up JWT signing");
+            std::process::exit(1);
+        }
+    };
 
     // See build_rate_limiters' docs for why REDIS_URL selects the backend, and why
     // this is a fatal startup error (rather than a silent fallback) when REDIS_URL is
@@ -170,11 +176,17 @@ async fn main() {
     // protected route's `AuthenticatedUser` extractor. Enforcing a non-default
     // issuer/audience rejects tokens minted in another environment that shares
     // the same JWT_SECRET -- see #87.
-    let verification = Arc::new(JwtVerification::new(
+    let verification = match JwtVerification::new(
         &auth_settings.jwt_secret,
         auth_settings.jwt_issuer.clone(),
         auth_settings.jwt_audience.clone(),
-    ));
+    ) {
+        Ok(verification) => Arc::new(verification),
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to set up JWT verification");
+            std::process::exit(1);
+        }
+    };
 
     if settings.server_host == "0.0.0.0" {
         tracing::warn!(

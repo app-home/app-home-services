@@ -15,7 +15,7 @@ const SECRET: &str = "test-secret-key-that-is-long-enough-for-hmac";
 const ISSUER_AUDIENCE: &str = "app-home-services";
 
 fn create_service() -> JwtServiceImpl {
-    JwtServiceImpl::new(SECRET, 15, 7, ISSUER_AUDIENCE, ISSUER_AUDIENCE)
+    JwtServiceImpl::new(SECRET, 15, 7, ISSUER_AUDIENCE, ISSUER_AUDIENCE).unwrap()
 }
 
 #[derive(Default)]
@@ -50,11 +50,14 @@ async fn build_parts(
         .into_parts()
         .0;
 
-    parts.extensions.insert(Arc::new(JwtVerification::new(
-        SECRET,
-        ISSUER_AUDIENCE.to_string(),
-        ISSUER_AUDIENCE.to_string(),
-    )));
+    parts.extensions.insert(Arc::new(
+        JwtVerification::new(
+            SECRET,
+            ISSUER_AUDIENCE.to_string(),
+            ISSUER_AUDIENCE.to_string(),
+        )
+        .unwrap(),
+    ));
     parts.extensions.insert(blacklist);
     parts
 }
@@ -174,7 +177,7 @@ async fn extractor_rejects_expired_token() {
     let token = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
     )
     .unwrap();
 

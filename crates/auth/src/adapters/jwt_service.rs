@@ -16,23 +16,28 @@ pub struct JwtServiceImpl {
 }
 
 impl JwtServiceImpl {
+    /// Builds the service that signs and validates the app's own JWTs.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `secret` is not a usable HMAC key, i.e. if it is empty.
     pub fn new(
         secret: &str,
         access_expiry_minutes: i64,
         refresh_expiry_days: i64,
         issuer: &str,
         audience: &str,
-    ) -> Self {
-        Self {
-            encoding_key: EncodingKey::from_secret(secret.as_bytes()),
+    ) -> Result<Self, jsonwebtoken::errors::Error> {
+        Ok(Self {
+            encoding_key: EncodingKey::from_secret(secret.as_bytes())?,
             verification: shared::auth::JwtVerification::new(
                 secret,
                 issuer.to_string(),
                 audience.to_string(),
-            ),
+            )?,
             access_expiry_minutes,
             refresh_expiry_days,
-        }
+        })
     }
 }
 

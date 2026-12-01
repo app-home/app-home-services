@@ -117,7 +117,7 @@ async fn test_logout_revokes_presented_access_token() {
     validation.set_audience(&[&audience]);
     let claims: serde_json::Value = jsonwebtoken::decode(
         refresh_token,
-        &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()),
+        &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()).unwrap(),
         &validation,
     )
     .map(|data| data.claims)
