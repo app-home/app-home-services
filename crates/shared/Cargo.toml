@@ -13,6 +13,6 @@ uuid = { version = "1", features = ["v7", "serde"] }
 tokio = { version = "1", features = ["sync"] }
 utoipa = { version = "6.0" }
 axum = "0.8"
-jsonwebtoken = "11"
+jsonwebtoken = "12"
 async-trait = "0.1"
 tracing = "0.1"

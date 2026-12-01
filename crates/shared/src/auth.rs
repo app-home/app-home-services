@@ -30,12 +30,20 @@ pub struct JwtVerification {
 impl JwtVerification {
     /// Builds the verification config from the HMAC `secret` and the expected
     /// `issuer`/`audience` claim values.
-    pub fn new(secret: &str, issuer: String, audience: String) -> Self {
-        Self {
-            decoding_key: DecodingKey::from_secret(secret.as_bytes()),
+    ///
+    /// # Errors
+    ///
+    /// Fails if `secret` is not a usable HMAC key, i.e. if it is empty.
+    pub fn new(
+        secret: &str,
+        issuer: String,
+        audience: String,
+    ) -> Result<Self, jsonwebtoken::errors::Error> {
+        Ok(Self {
+            decoding_key: DecodingKey::from_secret(secret.as_bytes())?,
             issuer,
             audience,
-        }
+        })
     }
 
     /// Validation requiring HS256 and the configured `iss`/`aud` claims.
