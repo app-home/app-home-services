@@ -13,6 +13,7 @@ fn create_service() -> JwtServiceImpl {
         "app-home-services",
         "app-home-services",
     )
+    .unwrap()
 }
 
 #[test]
@@ -144,7 +145,7 @@ fn encode_access_token_with(secret: &str, iss: &str, aud: &str) -> String {
     jsonwebtoken::encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -160,7 +161,8 @@ fn test_access_token_with_foreign_iss_is_rejected() {
         secret,
         "app-home-services".to_string(),
         "app-home-services".to_string(),
-    );
+    )
+    .unwrap();
 
     let result: Option<AccessTokenClaims> = verification.decode(&token);
     assert!(
@@ -180,7 +182,8 @@ fn test_access_token_with_foreign_aud_is_rejected() {
         secret,
         "app-home-services".to_string(),
         "app-home-services".to_string(),
-    );
+    )
+    .unwrap();
 
     let result: Option<AccessTokenClaims> = verification.decode(&token);
     assert!(
@@ -206,7 +209,7 @@ fn test_token_without_iss_aud_is_rejected() {
     let token = jsonwebtoken::encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
     )
     .unwrap();
 
@@ -214,7 +217,8 @@ fn test_token_without_iss_aud_is_rejected() {
         secret,
         "app-home-services".to_string(),
         "app-home-services".to_string(),
-    );
+    )
+    .unwrap();
 
     let result: Option<AccessTokenClaims> = verification.decode(&token);
     assert!(result.is_none(), "a token missing iss/aud must be rejected");

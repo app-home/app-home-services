@@ -104,7 +104,7 @@ async fn test_refresh_with_nonexistent_session_returns_401_not_500() {
         std::env::var("JWT_ISSUER").unwrap_or_else(|_| "app-home-services".to_string());
     let jwt_audience =
         std::env::var("JWT_AUDIENCE").unwrap_or_else(|_| "app-home-services".to_string());
-    let jwt_service = JwtServiceImpl::new(&jwt_secret, 15, 7, &jwt_issuer, &jwt_audience);
+    let jwt_service = JwtServiceImpl::new(&jwt_secret, 15, 7, &jwt_issuer, &jwt_audience).unwrap();
 
     // Neither of these IDs was ever persisted, so the session lookup inside
     // refresh_token() will come back None -> AuthError::SessionNotFound.
