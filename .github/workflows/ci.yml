@@ -53,13 +53,13 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      # Only the unit test suite runs in CI. Integration tests under
+      # Runs every workspace crate's unit and in-process tests. Integration tests under
       # tests/integration are #[ignore]'d and require a running Postgres, Redis, and
       # the service itself (see each file's header comment) -- standing that up in CI
       # is left as a separate, follow-up piece of work rather than bundled into this
       # lockfile-focused workflow.
       - name: cargo test (unit)
-        run: cargo test --locked --lib
+        run: cargo test --locked --workspace
 
   security-audit:
     name: Security audit (cargo-audit)
