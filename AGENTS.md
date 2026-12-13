@@ -1,11 +1,13 @@
 <!-- SPECKIT START -->
-The active work is issue #194: bringing the spec plan docs back in sync with
-the current code layout after the modular monolith crate split (#191). Several
-`specs/*/plan.md` files still referenced the old flat `src/` tree; they are
-being updated to the workspace-crate paths (`crates/auth/`, `crates/shared/`,
-`crates/infrastructure/`) and the composition-root files (`src/api_doc.rs`,
-`src/health.rs`, `src/router.rs`, `src/security_headers.rs`) they actually
-live in. See the "Active" section below for the current step.
+The active work is a documentation audit: every user-facing doc (`README.md`,
+`docs/modules/*.md`, `docs/adr/`, `docs/alerting.md`) and the agent context file
+are being verified against the actual code layout after the modular monolith
+crate split (#191) and the composition-root split. Stale references being fixed
+include rate limiters/blacklists attributed to `crates/auth/` instead of
+`crates/infrastructure/`, the "nightly toolchain" requirement (CI is stable),
+CORS/`/metrics` listed as ignored integration tests (they are in-process in
+`tests/router_test.rs`), and the `.layer` vs `.route_layer` `/metrics` wiring.
+See the "Active" section below for the current step.
 <!-- SPECKIT END -->
 
 ## Project State (auto-updated by opencode)
@@ -26,17 +28,18 @@ Modular monolith with DDD + hexagonal architecture. Bounded contexts: `crates/au
 - **CI dependency security (#91)**: `cargo-audit` + `cargo-deny` jobs in CI; `deny.toml` with license allow-list, private workspace crates, `publish=false` on all 6 packages.
 - **New bounded context: `crates/profiles/`**: User profiles context with `user_profiles` table, `ProfileRepository` port, Postgres implementation, value objects (`AvatarUrl`, `Bio`), use cases (`get_profile`, `update_profile`). HTTP handlers with JWT extraction (no base64 dep). Combined OpenAPI spec in `src/api_doc.rs` (replaces `auth::api_doc::ApiDoc`). Contracts at `specs/005-user-profiles/contracts/`.
 - **New bounded context: `crates/admin/`**: Admin user management context. Extends `users` table with `role` column (migration 007). `Role` value object (user/admin), `AdminUser` entity, `AdminRepository` port, Postgres implementation, use cases (`list_users`, `get_user`, `update_user_role`). Admin guard checks JWT + DB role. Contracts at `specs/006-admin/contracts/`. Routes: `GET /api/admin/users`, `GET /api/admin/users/{id}`, `PUT /api/admin/users/{id}/role`. Admin self-demotion blocked (#92): `update_user_role` takes `actor_id` and returns `CannotChangeOwnRole` (403) when `actor_id == user_id`.
-- **Dependency graph**: `shared → auth → infrastructure → main → profiles → admin` (profiles and admin depend only on shared; no dep on auth).
+- **Dependency graph**: `shared` is the leaf; `auth`, `infrastructure`, `profiles` and `admin` each depend only on `shared` (no context depends on another, and none depends on `infrastructure`); the root crate `src/` (composition root) depends on all of them.
 - **Bcrypt cost 12 (OWASP) (#94)**: centralized `DEFAULT_BCRYPT_COST = 12` + fail-fast `BCRYPT_COST` override (`validate_bcrypt_cost`, `12..=31`); timing-safe not-found path uses a per-cost precomputed dummy hash cache.
 - **Bounded bcrypt concurrency (#175)**: `BcryptLimiter` (`bcrypt_task.rs`) routes every hash/verify through `spawn_blocking` with a `BCRYPT_MAX_CONCURRENT` semaphore (max 512, Tokio's blocking-pool ceiling).
 - **Composition root split (#191)**: `build_router` (in `src/router.rs`) and `build_cors_layer` (in `src/cors.rs`) extracted out of `main` so the app is constructible/testable in-process; background pollers/flusher moved to `infrastructure::telemetry::pollers`.
 - **Spec plans synced with code layout (#194)**: `specs/{001,002,003,004,008,010}/plan.md` (+ 003's data-model/research/maintenance/quickstart) updated from the pre-split flat `src/` tree to the current `crates/` + composition-root layout; stale test names corrected (`openapi_spec_served`, `openapi_coverage`, `markdown_contract_consistency`); `tests/integration/security_headers_test.rs` → in-process `tests/router_test.rs` assertions.
+- **Documentation audit**: README, `docs/modules/*.md`, `docs/adr/0001`, `docs/alerting.md` and this file verified against the code. Fixed: rate limiters/blacklists listed as `auth` adapters (they live in `crates/infrastructure/`), "nightly" toolchain (CI and edition 2024 are stable), CORS/`/metrics` listed as ignored integration tests (in-process in `tests/router_test.rs`), `/metrics` wiring described with `.layer` instead of `.route_layer`, missing `BCRYPT_*`/`TLS_*`/`RUST_LOG` config rows, missing `CannotChangeOwnRole`/`actor_id` in admin, `avatar_url` type (`VARCHAR(500)`), undocumented `telemetry::pollers`, duplicate `## Ports` heading in `shared.md`, and the ADR claim that contexts depend on `infrastructure`.
 
 ### Active
-- `chore/194-fix-spec-sync`: spec-plan sync with current code layout; PR open against `development` will close #194.
+- `docs/` audit: README, per-module docs, ADR and agent context verified against the current code (adapters moved to `crates/infrastructure/`, stable toolchain, in-process test suites, `/metrics` `route_layer`, `admin` self-demotion, TLS settings, `telemetry::pollers`). See the SPECKIT block above.
 
 ### Blocked
 - (none)
 
 ### Next
-Merge the #194 spec-sync PR, then the `development` → `main` promotion (#193 carries #191; a second promotion carries #194). Afterward: add admin unit tests, or start another bounded context.
+Add admin unit tests, or start another bounded context. Optional follow-up: `specs/001|002|003/tasks.md` still carry historical pre-split paths (already covered by a "post-crate-split" note); `specs/003-openapi-docs/tasks.md` T032b references `tests/openapi_status_codes_observable.rs`, which no longer exists.

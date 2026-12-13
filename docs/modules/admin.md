@@ -24,7 +24,7 @@ No dependency on `auth` — only on `shared`. `admin` reads user identity throug
 
 ### Domain Errors
 
-`AdminError` enum: `NotFound(Uuid)`, `Unauthorized`, `InvalidValue(String)`, `InternalError(String)`
+`AdminError` enum: `NotFound(Uuid)`, `Unauthorized`, `CannotChangeOwnRole`, `InvalidValue(String)`, `InternalError(String)`
 
 ## Application Layer (Use Cases)
 
@@ -45,7 +45,7 @@ No dependency on `auth` — only on `shared`. `admin` reads user identity throug
 |----------|-------|-------------|
 | `list_users` | `repo` | Returns `Vec<AdminUser>` |
 | `get_user` | `repo`, `user_id` | Returns `AdminUser` or `NotFound` |
-| `update_user_role` | `repo`, `user_id`, `role: &str` | Parses role into `Role` VO, calls `repo.update_role` |
+| `update_user_role` | `repo`, `actor_id`, `user_id`, `role: &str` | Parses role into `Role` VO, calls `repo.update_role`. Rejects `actor_id == user_id` with `CannotChangeOwnRole` (403) so an admin can't demote themselves and lock the last admin out (see #92) |
 
 ## Adapter Layer
 
@@ -98,10 +98,10 @@ Data model: [`specs/006-admin/data-model.md`](../../specs/006-admin/data-model.m
 
 ## Integration
 
-In `main.rs`:
+In `src/main.rs` (construction) and `src/router.rs` (`build_router`, route wiring):
 
 1. `PostgresUserDirectory` (from `auth`) created from pool → wrapped in `Arc<dyn UserDirectory>`
 2. `PostgresAdminRepo` created from pool + that `UserDirectory` handle → wrapped in `Arc`
 3. Injected as `Extension(admin_repo)` at router level
-4. Routes: `GET /api/admin/users`, `GET /api/admin/users/{id}`, `PUT /api/admin/users/{id}/role`
+4. Routes (registered in `src/router.rs`): `GET /api/admin/users`, `GET /api/admin/users/{id}`, `PUT /api/admin/users/{id}/role`
 5. `AdminGuard` (implements `IntoResponse`) returns 403 when `is_admin()` fails — no dependency on `auth::AppState`

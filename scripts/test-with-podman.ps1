@@ -14,7 +14,7 @@
       - Python with podman-compose: python -m pip install podman-compose
         (not needed with -UnitOnly)
       - curl.exe (built into Windows 10/11)
-      - Rust toolchain (nightly, same edition as the project)
+      - Rust toolchain (stable, edition 2024 -- Rust 1.85+)
 
     Ports used on the host:
       - 15432 : PostgreSQL (mapped from container port 5432)

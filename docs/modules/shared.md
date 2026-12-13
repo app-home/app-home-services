@@ -84,6 +84,11 @@ pub struct Settings {
     pub database_url: String,
     pub server_host: String,
     pub server_port: u16,
+    /// PEM cert chain; set together with `tls_key_path` to terminate HTTPS
+    /// natively via rustls. `None` = plain HTTP (TLS at a reverse proxy).
+    pub tls_cert_path: Option<String>,
+    /// PEM private key matching `tls_cert_path`; setting only one is a startup error.
+    pub tls_key_path: Option<String>,
     pub rate_limit_max_attempts: u32,
     pub rate_limit_window_seconds: u64,
     pub cors_allowed_origins: String,
@@ -103,7 +108,9 @@ pub struct Settings {
 
 Loaded via `Settings::from_env()`. Debug impl redacts credentials.
 
-## Ports
+## Port Reference
+
+Detailed method lists for the cross-context traits summarized under Ports above:
 
 **`RateLimiter`** trait:
 
