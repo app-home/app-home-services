@@ -74,7 +74,7 @@ Both handlers extract `AuthenticatedUser` (JWT) and resolve `ProfileRepository` 
 | Column | Type | Key |
 |--------|------|-----|
 | `user_id` | UUID | PK, FK → users.id |
-| `avatar_url` | TEXT | nullable |
+| `avatar_url` | VARCHAR(500) | nullable |
 | `bio` | TEXT | nullable |
 | `updated_at` | TIMESTAMPTZ | |
 
@@ -90,9 +90,9 @@ Data model: [`specs/005-user-profiles/data-model.md`](../../specs/005-user-profi
 
 ## Integration
 
-In `main.rs`:
+In `src/main.rs` (construction) and `src/router.rs` (`build_router`, route wiring):
 
 1. `PostgresProfileRepo` created from pool → wrapped in `Arc`
 2. Injected as `Extension(profile_repo)` at router level
-3. Routes: `GET /api/profile`, `PUT /api/profile`
+3. Routes (registered in `src/router.rs`): `GET /api/profile`, `PUT /api/profile`
 4. No separate `AppState` — extracts `Arc<dyn ProfileRepository>` directly
