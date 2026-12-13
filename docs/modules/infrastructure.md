@@ -32,7 +32,12 @@ Re-exports `shared::config::settings::Settings` — no additional logic.
 
 **Metrics** (`telemetry::metrics`):
 - `install_prometheus_recorder()` — Installs Prometheus recorder, returns `PrometheusHandle` used by `GET /metrics`
-- Custom metric: `rate_limiter_redis_errors_total{scope="login", scope="refresh"}` — polled every 15 seconds
+- Custom metrics: `rate_limiter_redis_errors_total{scope="login"|"refresh"}`, `access_token_blacklist_redis_errors_total`, `access_token_revocation_outbox_pending`, `db_pool_size`, `db_pool_idle` — all republished by `telemetry::pollers` (see below); full descriptions live in the README's Metrics & Alerting section.
+
+**Pollers** (`telemetry::pollers`): the background tasks that republish in-process counters as Prometheus metrics, so `main.rs` stays a wiring file:
+- `spawn_backend_error_counter_poller(rate_limiter_counters, blacklist_counter)` — every 15s, republishes both Redis-error counters
+- `spawn_db_pool_metrics_poller(pool)` — every 15s, republishes `db_pool_size` / `db_pool_idle`
+- `spawn_access_token_revocation_flusher(flusher, interval)` — runs the durable-revocation outbox sweep and republishes `access_token_revocation_outbox_pending`
 
 ### `metrics_guard`
 
@@ -92,7 +97,7 @@ pub async fn build_access_token_blacklist(settings: &Settings, pool: &PgPool)
 - `REDIS_URL` set → `DurableRevocationBlacklist` wrapping the Redis backend; the returned `Option<Arc<...>>` handle (when `Some`) lets `main.rs` spawn the flush worker. Unlike the rate limiters, an unreachable `REDIS_URL` is NOT a startup error: the check fails open, so it logs a warning and falls back to in-memory.
 - Returns `AccessTokenBlacklistErrorCounter` — shared `AtomicU64` handle for the Redis error poller.
 
-The flush worker (spawned in `main.rs`, every `REVOCATION_FLUSH_INTERVAL_SECONDS`, first tick immediate) publishes `access_token_revocation_outbox_pending` (gauge) after each sweep.
+The flush worker (spawned from `main.rs` via `telemetry::pollers::spawn_access_token_revocation_flusher`, every `REVOCATION_FLUSH_INTERVAL_SECONDS`, first tick immediate) publishes `access_token_revocation_outbox_pending` (gauge) after each sweep.
 
 ## External Docs
 
@@ -115,6 +120,8 @@ The flush worker (spawned in `main.rs`, every `REVOCATION_FLUSH_INTERVAL_SECONDS
 | `DB_MAX_LIFETIME_SECONDS` | `1800` | Forced connection recycling regardless of activity; `0` disables it |
 | `SERVER_HOST` | `127.0.0.1` | Bind address |
 | `SERVER_PORT` | `3000` | Bind port |
+| `TLS_CERT_PATH` | (empty) | PEM certificate chain; set together with `TLS_KEY_PATH` to terminate HTTPS natively (only one of the two is a startup error). Empty = plain HTTP, TLS handled by a reverse proxy |
+| `TLS_KEY_PATH` | (empty) | PEM private key matching `TLS_CERT_PATH` |
 | `RATE_LIMIT_MAX_ATTEMPTS` | `10` | Max attempts per window |
 | `RATE_LIMIT_WINDOW_SECONDS` | `300` | Window duration |
 | `CORS_ALLOWED_ORIGINS` | (empty) | Comma-separated; empty = same-origin only |
@@ -126,7 +133,7 @@ The flush worker (spawned in `main.rs`, every `REVOCATION_FLUSH_INTERVAL_SECONDS
 
 ## Integration
 
-In `main.rs`:
+In `src/main.rs` (construction) and `src/router.rs` (`build_router`, route wiring):
 
 ```rust
 // Logging
@@ -142,17 +149,34 @@ let pool = infrastructure::database::create_pool(&settings).await?;
 let (rate_limiter, refresh_rate_limiter, counters) =
     infrastructure::rate_limiter_setup::build_rate_limiters(&settings).await?;
 
-// /metrics as its own sub-router, gated by the IP allowlist middleware, merged
-// into the main app router
+// Background pollers (counters -> Prometheus, pool gauges, outbox backlog)
+telemetry::pollers::spawn_backend_error_counter_poller(counters, blacklist_error_counter);
+telemetry::pollers::spawn_db_pool_metrics_poller(pool.clone());
+```
+
+The `/metrics` route is built in `src/router.rs` as its own sub-router and merged
+into the main app, so the IP allowlist only ever applies to that one path:
+
+```rust
 let metrics_router = Router::new()
     .route("/metrics", get(move || std::future::ready(metrics_handle.render())))
-    .layer(middleware::from_fn(metrics_ip_allowlist))
-    .layer(Extension(MetricsGuardConfig {
+    .route_layer(middleware::from_fn(metrics_ip_allowlist))
+    .route_layer(Extension(MetricsGuardConfig {
         allowed_ips: settings.metrics_allowed_ips.clone(),
         trusted_proxy_ips: settings.trusted_proxy_ips.clone(),
     }));
-app.merge(metrics_router)
 
-// /api/health needs its own handle to the pool to run its connectivity check
+app.merge(metrics_router)
+```
+
+`route_layer` (not `layer`) is deliberate: `layer` also wraps the sub-router's
+fallback, and merging then carries that wrapped fallback into the main router, so
+the allowlist would end up gating every unrouted path too -- answering `403`
+instead of `404` to any non-allowlisted caller. Covered by
+`the_metrics_allowlist_does_not_leak_onto_other_routes` in `tests/router_test.rs`.
+
+`/api/health` needs its own handle to the pool to run its connectivity check:
+
+```rust
 app.layer(Extension(pool.clone()))
 ```

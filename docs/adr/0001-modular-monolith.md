@@ -57,15 +57,17 @@ it's checked against the real code, not asserted. Here's what's actually true to
 **What already supports a clean extraction:**
 
 - No bounded-context crate depends on another. Verified directly from each crate's
-  `Cargo.toml`: `auth`, `profiles`, and `admin` each depend on `shared` (and, where
-  needed, `infrastructure`) and nothing else in the workspace. `shared` itself
-  depends on no other workspace crate -- it's the leaf of the graph
+  `Cargo.toml`: `auth`, `profiles`, and `admin` each depend on `shared` and nothing
+  else in the workspace. `infrastructure` depends only on `shared` as well, and no
+  bounded context depends on `infrastructure` either -- only the root binary crate
+  (`src/`) depends on them, which is what makes it the composition root. `shared`
+  itself depends on no other workspace crate -- it's the leaf of the graph
   (`docs/modules/shared.md`).
 - Cross-context authentication is already decoupled from any specific crate.
   `profiles` and `admin` authenticate requests via `shared::AuthenticatedUser`, an
   Axum extractor that decodes a JWT using a `DecodingKey` handed to the router as an
-  `Extension` in `main.rs`. Neither `profiles` nor `admin` depends on the `auth`
-  crate's types, session store, or JWT service to do this.
+  `Extension` by `build_router` in `src/router.rs`. Neither `profiles` nor `admin`
+  depends on the `auth` crate's types, session store, or JWT service to do this.
 - There's already a precedent for decoupled, asynchronous cross-context
   communication: `shared::EventBus` (a `tokio::sync::broadcast` channel) carries
   domain events (`UserLoggedIn`, `UserLoggedOut`, `SessionRefreshed`, `UserCreated`)

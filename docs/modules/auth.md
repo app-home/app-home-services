@@ -86,15 +86,13 @@ Aggregate root containing `User + Vec<Session> + pending domain events`.
 | Adapter | Implements | Description |
 |---------|-----------|-------------|
 | `PostgresUserRepo` | `UserRepository` | PostgreSQL user & user_action persistence |
+| `PostgresUserDirectory` | `UserDirectory` (`shared`) | Read-only user identity lookups, injected into `admin` at the composition root |
 | `PostgresSessionRepo` | `SessionRepository` | Session CRUD with active/inactive tracking |
 | `JwtServiceImpl` | `JwtService` | JWT token generation with configurable expiry; access tokens carry a unique `jti` claim (see #88) |
 | `GoogleAuthProvider` | `AuthProvider` | Google ID token verification |
 | `AuditEventHandler` | — | Consumes `EventBus` events, persists to `user_actions` |
-| `MemoryRateLimiter` | `RateLimiter` | In-memory, single-instance safe |
-| `RedisRateLimiter` | `RateLimiter` | Redis-backed, multi-instance; in-memory per-instance shadow budget during outages (see #89) |
-| `MemoryAccessTokenBlacklist` | `AccessTokenBlacklist` | In-memory, single-instance safe (see Access Token Revocation below) |
-| `RedisAccessTokenBlacklist` | `AccessTokenBlacklist` | Redis-backed, multi-instance, fail-open |
-| `DurableRevocationBlacklist` | `AccessTokenBlacklist` | Wraps the Redis adapter with Postgres-journaled durable retry (see #140) |
+
+The `RateLimiter` and `AccessTokenBlacklist` ports are declared in `shared::ports`, and **all** of their implementations (`MemoryRateLimiter`, `RedisRateLimiter`, `MemoryAccessTokenBlacklist`, `RedisAccessTokenBlacklist`, `DurableRevocationBlacklist`) live in `crates/infrastructure/`, not here -- see `docs/modules/infrastructure.md`.
 
 ### Access Token Revocation (#88)
 
@@ -110,7 +108,7 @@ Access tokens are stateless JWTs, so signature/expiry validation alone can't sto
 
 - The `AuthenticatedUser` extractor (`shared::auth`) checks `is_revoked(jti)` on every authenticated request and rejects revoked tokens with 401.
 - Backend selection happens in `build_access_token_blacklist` (`infrastructure`), mirroring `build_rate_limiters`: Redis when `REDIS_URL` is set, in-memory otherwise. Unlike the rate limiters, an unreachable `REDIS_URL` is NOT fatal at startup — it logs a warning and falls back to in-memory, since the check fails open anyway.
-- **Fail-open**: if the backend errors, the check treats the token as not revoked (availability over strictness), matching `RateLimiter`. Redis failures are logged and counted in `access_token_blacklist_redis_errors_total` (polled in `main.rs`).
+- **Fail-open**: if the backend errors, the check treats the token as not revoked (availability over strictness), matching `RateLimiter`. Redis failures are logged and counted in `access_token_blacklist_redis_errors_total` (republished every 15s by `infrastructure::telemetry::pollers`, spawned from `main.rs`).
 - **Durable retry (#140)**: on the Redis backend, a logout whose `revoke` Redis rejects is journaled in Postgres and the logout still succeeds; the flush worker (spawned in `main.rs`, interval = `REVOCATION_FLUSH_INTERVAL_SECONDS`, default 5s) retries it until it lands. While journaled, *this* instance rejects the token immediately (in-memory pending set); other instances keep validating it until the flush lands it in Redis. That window is **not** simply the flush interval — it lasts as long as Redis is actually unreachable (which could be far longer than one interval), plus at most one more flush interval after Redis recovers (the next scheduled sweep is what notices Redis is back and lands the row). The interval controls retry *cadence*, not the total outage-driven wait. The only revocation that is never guaranteed is one issued while Redis AND Postgres are both down (the service is essentially degraded at that point anyway).
 - The blacklist entry's TTL is the token's remaining lifetime, so entries never outlive their token's natural expiry.
 
@@ -145,15 +143,17 @@ trusted_proxy_ips: Vec<IpAddr>
 | `JWT_AUDIENCE` | `app-home-services` | `aud` claim minted/required on tokens (see #87); same cross-env replay rationale as `JWT_ISSUER` |
 | `ACCESS_TOKEN_EXPIRY_MINUTES` | `15` | Access token TTL |
 | `REFRESH_TOKEN_EXPIRY_DAYS` | `7` | Refresh token TTL |
+| `BCRYPT_COST` | `12` | bcrypt cost for password and refresh-token hashing; validated at startup to `12..=31` (see #94) |
+| `BCRYPT_MAX_CONCURRENT` | `8` | Process-wide cap on concurrent bcrypt hash/verify operations; validated at startup to `1..=512` (see #175) |
 
 ## Integration
 
-In `src/main.rs`:
+Wired in `src/main.rs` (construction) and `src/router.rs` (`build_router`, route wiring):
 
 1. `PostgresUserRepo`, `PostgresSessionRepo` created from pool
 2. `JwtServiceImpl`, `GoogleAuthProvider` from auth settings
 3. Rate limiters via `build_rate_limiters()` (Redis or memory)
-4. Access token blacklist via `build_access_token_blacklist()` (Redis or memory) — registered as an `Extension` so the extractor and logout handler share it; on the Redis backend the durable-revocation flush worker is also spawned here
-5. `AppState::new(...)` bundles all dependencies
-6. Routes: `POST /api/auth/login/password`, `POST /api/auth/login/google`, `POST /api/auth/logout`, `POST /api/auth/refresh`
+4. Access token blacklist via `build_access_token_blacklist()` (Redis or memory) — registered as an `Extension` so the extractor and logout handler share it; on the Redis backend the durable-revocation flush worker is spawned through `infrastructure::telemetry::pollers::spawn_access_token_revocation_flusher`
+5. `AppState::new(...)` bundles all dependencies; `build_router` receives them via `RouterDeps` and registers the handlers as routes
+6. Routes (registered in `src/router.rs`): `POST /api/auth/login/password`, `POST /api/auth/login/google`, `POST /api/auth/logout`, `POST /api/auth/refresh`
 7. `EventBus` receiver → `AuditEventHandler` (background task)

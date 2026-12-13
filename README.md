@@ -4,7 +4,7 @@ User authentication service supporting local password login, Google OAuth, sessi
 
 ## Requirements
 
-- Rust 2024 edition (nightly)
+- Rust 2024 edition (stable toolchain, 1.85+)
 - PostgreSQL 14+
 - Redis (optional, only required for multi-instance deployments -- see Rate Limiting below)
 - Podman or Docker (optional, only for building/running the container image -- see Container Image below)
@@ -32,7 +32,7 @@ User authentication service supporting local password login, Google OAuth, sessi
    cargo run
    ```
 
-   Migrations are applied automatically on startup (via `sqlx::migrate!`). On first run, the default local user is also seeded. The process aborts with a clear error if the database is unreachable, if the initial default-user check fails, or (when `REDIS_URL` is set) if Redis is unreachable.
+   Migrations are applied automatically on startup (via `sqlx::migrate!`). On first run, the default local user is also seeded. The process aborts with a clear error if the database is unreachable or if the initial default-user check fails. With `REDIS_URL` set, an unreachable Redis is fatal when building the rate limiters (startup error) but only logged as a warning when building the access-token revocation list, which falls back to its in-memory backend -- see `docs/modules/infrastructure.md`.
 
 ## Environment Variables
 
@@ -68,6 +68,7 @@ User authentication service supporting local password login, Google OAuth, sessi
 | `TRUSTED_PROXY_IPS` | No | — | Comma-separated reverse proxy IPs trusted to set X-Forwarded-For/X-Real-IP; empty = never trusted |
 | `METRICS_ALLOWED_IPS` | No | — | Comma-separated IPs allowed to reach `GET /metrics` (e.g. your Prometheus server); empty = no restriction. Loopback is always allowed regardless. See Metrics & Alerting below. |
 | `ENABLE_SWAGGER` | No | `false` | Serve Swagger UI and the OpenAPI spec at `/swagger-ui` and `/api-docs/openapi.json`. Disabled by default so a publicly reachable instance exposes no API surface; set to `true` for local development. See API Documentation below. |
+| `RUST_LOG` | No | `info` | `tracing-subscriber` `EnvFilter` directive (e.g. `info`, `debug`, `app_home_services=debug,sqlx=warn`). Consumed by `infrastructure::telemetry::logging::init_logging`; not part of `Settings`. |
 
 ## HTTPS / TLS
 
@@ -266,11 +267,13 @@ the `UserDirectory` port), and concrete signals for when that becomes worth doin
 | Domain | `domain/aggregate.rs` | `UserAggregate` with domain events & invariant validation |
 | Domain | `domain/errors.rs` | `AuthError` enum with typed error variants |
 | Domain | `domain/services/bcrypt_task.rs` | `BcryptLimiter` -- runs bcrypt hash/verify work via `spawn_blocking`, bounded by a shared `Semaphore` (see #175) |
-| Application | `application/ports/` | Traits: `UserRepository`, `SessionRepository`, `JwtService`, `RateLimiter`, `AuthProvider` |
+| Application | `application/ports/` | Traits: `UserRepository`, `SessionRepository`, `JwtService`, `AuthProvider` |
 | Application | `application/use_cases/` | `login_with_password`, `login_with_google`, `logout`, `refresh_token`, `record_audit_entry` |
-| Adapters | `adapters/inbound/` | HTTP handlers + auth middleware |
-| Adapters | `adapters/outbound/` | `PostgresUserRepo`, `PostgresUserDirectory`, `PostgresSessionRepo`, `JwtServiceImpl`, `MemoryRateLimiter`, `RedisRateLimiter`, `GoogleAuthProvider` |
+| Adapters | `adapters/inbound/` | HTTP handlers (`login`, `logout`, `refresh`, `oauth_callback`, `responses`). JWT extraction (`AuthenticatedUser` / `JwtVerification`) lives in `crates/shared/src/auth.rs`, not here |
+| Adapters | `adapters/` (flat) | `PostgresUserRepo`, `PostgresUserDirectory`, `PostgresSessionRepo`, `JwtServiceImpl`, `GoogleAuthProvider`, `AuditEventHandler` |
 | Config | `config/` | `AuthSettings` (auth-specific env vars, including `bcrypt_limiter`) |
+
+Rate limiting and access-token revocation are **not** auth adapters: the `RateLimiter` and `AccessTokenBlacklist` ports live in `crates/shared/src/ports.rs`, and their implementations (`MemoryRateLimiter` / `RedisRateLimiter`, `Memory` / `Redis` / `DurableRevocationBlacklist`) live in `crates/infrastructure/` -- see `docs/modules/infrastructure.md`.
 
 Client IP resolution (`resolve_client_ip`, used by login/refresh rate limiting and by the `/metrics` IP allowlist guard) lives in `crates/shared/src/net.rs`, not in `auth`, since more than one bounded context needs it.
 
@@ -320,8 +323,10 @@ cargo test -- --ignored
 REDIS_URL=redis://127.0.0.1:16379 cargo test -- --ignored --test-threads=1 redis_rate_limit
 ```
 
-- **Unit tests**: Session entity, JWT service, rate limiter (in-memory), client IP resolution, `/metrics` IP allowlist decision logic, user action audit, password hashing, default admin password strength, bounded bcrypt task execution (`BcryptLimiter`, see #175)
-- **Integration tests** (ignored by default): Login, logout, refresh, refresh rate limiting, CORS, rate limiting, startup hardening, Redis-backed rate limiting, Redis auth enforcement, live Redis connection failure, DB-backed health check, `/metrics` reachability
+Tests live next to the code that owns them: unit tests inside each crate (`crates/*/src/**`), per-context tests in `crates/<context>/tests/`, and the composition-root suites in `tests/` (in-process router, OpenAPI and contract tests, plus the ignored `tests/integration/` suite that needs a live server).
+
+- **Unit and in-process tests** (`cargo test`, no database or Redis required): domain entities, value objects and aggregates, JWT service, in-memory rate limiter, access-token blacklist, client IP resolution, `/metrics` IP allowlist decision logic, bounded bcrypt task execution (`BcryptLimiter`, see #175), user action audit, password hashing, default admin password strength. The HTTP-level suites drive the real router in-process via `tower::ServiceExt::oneshot`, without binding a port (see #191): security headers on every response including 404s, Swagger gating, CORS, `/metrics` allowlist scoping (`tests/router_test.rs`), OpenAPI spec serving/validity/coverage (`tests/openapi_*.rs`) and Markdown contract consistency (`tests/markdown_contract_consistency.rs`).
+- **Integration tests** (ignored by default, require a running PostgreSQL and the server): login (password and Google), logout, refresh, refresh rate limiting, rate limiting, startup hardening, database migrations, DB-backed health check, and the Redis-backed suites (rate limiting, auth enforcement, live connection failure, access-token blacklist, revocation outbox)
 
 ### Podman test environment
 

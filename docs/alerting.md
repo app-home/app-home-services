@@ -25,9 +25,10 @@ rate_limiter_redis_errors_total{scope="login"}
 rate_limiter_redis_errors_total{scope="refresh"}
 ```
 
-This is a cumulative counter (never decreases while the process is running), polled
-and re-published every 15 seconds from the in-process atomic counter maintained by
-`RedisRateLimiter`. It resets to 0 on process restart.
+This is a cumulative counter (never decreases while the process is running), republished
+every 15 seconds by `infrastructure::telemetry::pollers::spawn_backend_error_counter_poller`
+from the in-process atomic counter maintained by `RedisRateLimiter`. It resets to 0 on
+process restart.
 
 ### Redis access token blacklist
 
@@ -39,7 +40,7 @@ check has no safe "assume revoked" fallback the way a rate-limit budget does, so
 this is a deliberate availability-over-strictness choice, not a smaller version of
 the same mechanism. Each occurrence is counted in-process (see
 `RedisAccessTokenBlacklist::redis_error_count` / `error_counter_handle`) and
-published by `main.rs` as:
+republished by `infrastructure::telemetry::pollers` (spawned from `main.rs`) as:
 
 ```text
 access_token_blacklist_redis_errors_total
